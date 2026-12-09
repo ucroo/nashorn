@@ -48,6 +48,7 @@ public final class NashornGuards {
     private static final MethodHandle IS_MAP              = findOwnMH("isMap", boolean.class, ScriptObject.class, PropertyMap.class);
     private static final MethodHandle IS_MAP_SCRIPTOBJECT = findOwnMH("isMap", boolean.class, Object.class, PropertyMap.class);
     private static final MethodHandle IS_SCRIPTOBJECT     = findOwnMH("isScriptObject", boolean.class, Object.class);
+    private static final MethodHandle HAS_PROTO_MAPS      = findOwnMH("hasProtoMaps", boolean.class, Object.class, PropertyMap[].class);
     private static final MethodHandle IS_NOT_JSOBJECT     = findOwnMH("isNotJSObject", boolean.class, Object.class);
     private static final MethodHandle SAME_OBJECT         = findOwnMH("sameObject", boolean.class, Object.class, WeakReference.class);
     //TODO - maybe put this back in ScriptFunction instead of the ClassCastException.class relinkage
@@ -210,6 +211,51 @@ public final class NashornGuards {
     }
 
     @SuppressWarnings("unused")
+    /**
+     * Combine {@code guard} with a check that the prototypes of the receiver, up to and including {@code owner}
+     * (the whole chain when {@code owner} is null), still have the maps they have now. A map guard alone is not
+     * enough when one compiled script runs in several globals: objects from different globals can share a map
+     * while having different prototypes, so a getter linked against one global's prototype layout would read
+     * another global's prototype at the wrong slot.
+     *
+     * @param guard the receiver guard, or null
+     * @param sobj the receiver at link time
+     * @param owner the prototype that owns the property, or null if the property was not found
+     * @return the combined guard
+     */
+    public static MethodHandle withProtoMapsGuard(final MethodHandle guard, final ScriptObject sobj, final ScriptObject owner) {
+        if (guard == null || owner == sobj) {
+            return guard;
+        }
+        final java.util.List<PropertyMap> maps = new java.util.ArrayList<>();
+        for (ScriptObject proto = sobj.getProto(); proto != null; proto = proto.getProto()) {
+            maps.add(proto.getMap());
+            if (proto == owner) {
+                break;
+            }
+        }
+        if (maps.isEmpty()) {
+            return guard;
+        }
+        final MethodHandle protoGuard = MH.insertArguments(HAS_PROTO_MAPS, 1, (Object) maps.toArray(new PropertyMap[0]));
+        return combineGuards(guard, protoGuard.asType(guard.type()));
+    }
+
+    @SuppressWarnings("unused")
+    private static boolean hasProtoMaps(final Object self, final PropertyMap[] maps) {
+        if (!(self instanceof ScriptObject)) {
+            return false;
+        }
+        ScriptObject proto = ((ScriptObject) self).getProto();
+        for (final PropertyMap map : maps) {
+            if (proto == null || proto.getMap() != map) {
+                return false;
+            }
+            proto = proto.getProto();
+        }
+        return true;
+    }
+
     private static boolean isMap(final ScriptObject self, final PropertyMap map) {
         return self.getMap() == map;
     }
