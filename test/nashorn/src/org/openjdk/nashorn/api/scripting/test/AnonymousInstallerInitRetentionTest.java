@@ -26,6 +26,7 @@
 package org.openjdk.nashorn.api.scripting.test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.fail;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -75,6 +76,24 @@ public class AnonymousInstallerInitRetentionTest {
         } finally {
             output.delete();
         }
+    }
+
+    @Test
+    public void setupFailureKeepsItsCauses() {
+        final ScriptEngine engine = new NashornScriptEngineFactory().getScriptEngine("--anonymous-classes=true");
+        try {
+            engine.eval("1 + 1");
+        } catch (final Exception e) {
+            // The setup failed (JDK 17+): the reported failure must still carry the lookup's own cause.
+            final StringBuilder chain = new StringBuilder();
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                chain.append(t).append('\n');
+            }
+            if (!chain.toString().contains("defineAnonymousClass") || !chain.toString().contains("NoSuchMethodError")) {
+                fail("setup failure lost its causes:\n" + chain);
+            }
+        }
+        // No failure: the setup works on this JDK, and there is nothing to report.
     }
 
     public static final class Child {

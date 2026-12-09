@@ -291,7 +291,7 @@ public final class Context {
                 f.setAccessible(true);
                 return mh.bindTo(f.get(null));
             } catch (Exception e) {
-                // Keep the reason but not the exception: its stack trace holds the classes of whatever was
+                // Keep the reasons but not the exceptions: their stack traces hold the classes of whatever was
                 // running, typically the script that first needed this installer, and through their class
                 // loader, that script's engine, for as long as this static field lives.
                 initFailure = new InitFailure(e);
@@ -299,12 +299,12 @@ public final class Context {
             }
         }
 
-        /** A failure of this installer's setup that holds no stack trace. */
+        /** A failure of this installer's setup, and its causes, without stack traces. */
         private static final class InitFailure extends Exception {
             private static final long serialVersionUID = 1L;
 
-            InitFailure(final Exception e) {
-                super(e.toString(), null, false, false);
+            InitFailure(final Throwable t) {
+                super(t.toString(), t.getCause() == null ? null : new InitFailure(t.getCause()), false, false);
             }
         }
 
