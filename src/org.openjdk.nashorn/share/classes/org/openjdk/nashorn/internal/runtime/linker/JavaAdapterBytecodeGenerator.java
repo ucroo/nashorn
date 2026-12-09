@@ -134,7 +134,7 @@ import org.openjdk.nashorn.internal.runtime.ScriptObject;
  */
 final class JavaAdapterBytecodeGenerator {
     // Field names in adapters
-    private static final String GLOBAL_FIELD_NAME = "global";
+    static final String GLOBAL_FIELD_NAME = "global";
     private static final String DELEGATE_FIELD_NAME = "delegate";
     private static final String IS_FUNCTION_FIELD_NAME = "isFunction";
     private static final String CALL_THIS_FIELD_NAME = "callThis";

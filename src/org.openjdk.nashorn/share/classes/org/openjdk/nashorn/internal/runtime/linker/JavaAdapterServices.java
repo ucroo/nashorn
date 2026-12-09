@@ -34,6 +34,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandles.Lookup;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Objects;
 import org.openjdk.nashorn.api.scripting.ScriptObjectMirror;
 import org.openjdk.nashorn.internal.objects.Global;
@@ -165,11 +166,15 @@ public final class JavaAdapterServices {
     }
 
     /**
-     * Bootstraps a call site of an adapter class. Adapter classes are shared by all contexts, while what their call
-     * sites link to (script functions, property maps) belongs to one context. So the returned call site never links
-     * anything itself: on each call it invokes the current context's own call site for it, which
-     * {@link Bootstrap#bootstrap(Lookup, String, MethodType, int)} creates on first use in that context. Adapter
-     * methods set the adapter's global before they get here, so the current context is the adapter's.
+     * Bootstraps a call site of an adapter class. Instance adapter classes are shared by all contexts, while what
+     * their call sites link to (script functions, property maps) belongs to one context. So for those the returned
+     * call site never links anything itself: on each call it invokes the current context's own call site for it,
+     * which {@link Bootstrap#bootstrap(Lookup, String, MethodType, int)} creates on first use in that context.
+     * Adapter methods set the adapter's global before they get here, so the current context is the adapter's.
+     * <p>
+     * An adapter class with class-level overrides belongs to the one global that created it (it keeps that global in
+     * a static field), so its call sites are linked directly. Routing them through the context would keep every such
+     * class alive for as long as the context lives, where otherwise they can be unloaded once the script drops them.
      *
      * @param lookup MethodHandle lookup.
      * @param opDesc Dynalink dynamic operation descriptor.
@@ -178,8 +183,20 @@ public final class JavaAdapterServices {
      * @return a call site that invokes the current context's call site for it.
      */
     public static CallSite bootstrap(final Lookup lookup, final String opDesc, final MethodType type, final int flags) {
+        if (hasClassOverrides(lookup.lookupClass())) {
+            return Bootstrap.bootstrap(lookup, opDesc, type, flags);
+        }
         final AdapterCallSite site = new AdapterCallSite(lookup, opDesc, type, flags);
         return new ConstantCallSite(MethodHandles.foldArguments(MethodHandles.exactInvoker(type), GET_CONTEXT_INVOKER.bindTo(site)));
+    }
+
+    /** Adapters with class-level overrides keep their global in a static field; instance adapters in an instance one. */
+    private static boolean hasClassOverrides(final Class<?> adapterClass) {
+        try {
+            return Modifier.isStatic(adapterClass.getDeclaredField(JavaAdapterBytecodeGenerator.GLOBAL_FIELD_NAME).getModifiers());
+        } catch (final NoSuchFieldException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static final MethodHandle GET_CONTEXT_INVOKER;

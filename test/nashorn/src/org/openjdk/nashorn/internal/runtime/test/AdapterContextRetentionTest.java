@@ -31,9 +31,13 @@ import static org.testng.Assert.assertSame;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import javax.script.ScriptEngine;
+import jdk.dynalink.beans.StaticClass;
 import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
+import org.openjdk.nashorn.api.scripting.ScriptObjectMirror;
 import org.openjdk.nashorn.internal.runtime.Context;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 /**
@@ -57,6 +61,13 @@ public class AdapterContextRetentionTest {
 
     public static Class<?> adapterClassOf(final Callback callback) {
         return callback.getClass();
+    }
+
+    /** Instantiates and calls the adapter from Java, so no script call site is linked to the adapter class. */
+    public static WeakReference<Class<?>> callAndForget(final StaticClass adapter, final Object arg, final Object expected) throws Exception {
+        final Callback callback = (Callback) adapter.getRepresentedClass().getConstructor().newInstance();
+        assertEquals(((Number) callback.call(arg)).intValue(), ((Number) expected).intValue());
+        return new WeakReference<>(adapter.getRepresentedClass());
     }
 
     public static WeakReference<Context> currentContext() {
@@ -86,6 +97,46 @@ public class AdapterContextRetentionTest {
         final Object[] fromSecond = (Object[]) second.eval(script);
         assertSame(fromFirst[0], fromFirst[1]);
         assertSame(fromFirst[0], fromSecond[0]);
+    }
+
+    @DataProvider
+    public static Object[][] classOverrideRuns() {
+        final long seed = Long.getLong("test.seed", System.nanoTime());
+        final Random random = new Random(seed);
+        final Object[][] runs = new Object[5][];
+        for (int i = 0; i < runs.length; i++) {
+            runs[i] = new Object[] { seed, 1 + random.nextInt(40), random.nextInt(1000) };
+        }
+        return runs;
+    }
+
+    /**
+     * Property: in a live engine, any number of adapter classes with class-level overrides can be unloaded once the
+     * script drops them, after their methods have run.
+     */
+    @Test(dataProvider = "classOverrideRuns")
+    public void classOverrideAdaptersAreNotRetainedByALiveContext(final long seed, final int count, final int base) throws Exception {
+        final ScriptEngine engine = new NashornScriptEngineFactory().getScriptEngine();
+        final ScriptObjectMirror refs = (ScriptObjectMirror) engine.eval(
+                "(function() {\n" +
+                "  var T = Java.type('" + TYPE + "'), refs = [];\n" +
+                "  for (var i = 0; i < " + count + "; i++) {\n" +
+                "    var k = " + base + " + i;\n" +
+                "    refs.push(T.callAndForget(Java.extend(T.Callback, { call: function(x) { return x + k } }), i, " + base + " + 2 * i));\n" +
+                "  }\n" +
+                "  return refs;\n" +
+                "})()");
+        final List<WeakReference<?>> classes = new ArrayList<>();
+        for (final Object ref : refs.values()) {
+            classes.add((WeakReference<?>) ref);
+        }
+        for (int i = 0; i < 100 && classes.stream().anyMatch(r -> r.get() != null); i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertEquals(classes.stream().filter(r -> r.get() != null).count(), 0L,
+                "adapter classes still reachable from a live engine (seed " + seed + ", count " + count + ")");
+        assertEquals(((Number) engine.eval("1 + 1")).intValue(), 2);
     }
 
     private static WeakReference<?> runEngine(final int n) throws Exception {
