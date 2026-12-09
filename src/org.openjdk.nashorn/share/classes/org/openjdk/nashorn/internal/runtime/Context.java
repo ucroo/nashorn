@@ -283,8 +283,20 @@ public final class Context {
                 f.setAccessible(true);
                 return mh.bindTo(f.get(null));
             } catch (Exception e) {
-                initFailure = e;
+                // Keep the reason but not the exception: its stack trace holds the classes of whatever was
+                // running, typically the script that first needed this installer, and through their class
+                // loader, that script's engine, for as long as this static field lives.
+                initFailure = new InitFailure(e);
                 return null;
+            }
+        }
+
+        /** A failure of this installer's setup that holds no stack trace. */
+        private static final class InitFailure extends Exception {
+            private static final long serialVersionUID = 1L;
+
+            InitFailure(final Exception e) {
+                super(e.toString(), null, false, false);
             }
         }
 
