@@ -257,7 +257,7 @@ public class PropertyMap implements Iterable<Object>, Serializable {
      * @param key the property name
      * @param switchPoint the switchpoint
      */
-    public void addSwitchPoint(final String key, final SwitchPoint switchPoint) {
+    public synchronized void addSwitchPoint(final String key, final SwitchPoint switchPoint) {
         // We need to clone listener instance when adding a new listener since we share
         // the propertySwitchPoints instance with our parent maps that don't need to see the new listener.
         propertySwitchPoints = PropertySwitchPoints.addSwitchPoint(propertySwitchPoints, key, switchPoint);
