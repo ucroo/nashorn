@@ -1997,7 +1997,7 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
         mh = find.getGetter(returnType, programPoint, request);
         // Get the appropriate guard for this callsite and property.
         final ScriptObject owner = find.getOwner();
-        final MethodHandle guard = NashornGuards.withProtoMapsGuard(
+        final MethodHandle guard = NashornGuards.withProtosGuard(
                 NashornGuards.getGuard(this, property, desc, explicitInstanceOfCheck), this, owner);
         final Class<ClassCastException> exception = explicitInstanceOfCheck ? null : ClassCastException.class;
 
@@ -2490,7 +2490,7 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
         }
 
         return new GuardedInvocation(Lookup.emptyGetter(desc.getMethodType().returnType()),
-                NashornGuards.withProtoMapsGuard(NashornGuards.getMapGuard(getMap(), explicitInstanceOfCheck), this, null),
+                NashornGuards.withProtosGuard(NashornGuards.getMapGuard(getMap(), explicitInstanceOfCheck), this, null),
                 getProtoSwitchPoints(name, null),
                 explicitInstanceOfCheck ? null : ClassCastException.class);
     }

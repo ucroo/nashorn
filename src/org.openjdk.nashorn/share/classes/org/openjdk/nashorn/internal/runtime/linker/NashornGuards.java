@@ -48,7 +48,7 @@ public final class NashornGuards {
     private static final MethodHandle IS_MAP              = findOwnMH("isMap", boolean.class, ScriptObject.class, PropertyMap.class);
     private static final MethodHandle IS_MAP_SCRIPTOBJECT = findOwnMH("isMap", boolean.class, Object.class, PropertyMap.class);
     private static final MethodHandle IS_SCRIPTOBJECT     = findOwnMH("isScriptObject", boolean.class, Object.class);
-    private static final MethodHandle HAS_PROTO_MAPS      = findOwnMH("hasProtoMaps", boolean.class, Object.class, PropertyMap[].class);
+    private static final MethodHandle HAS_PROTOS          = findOwnMH("hasProtos", boolean.class, Object.class, WeakReference[].class);
     private static final MethodHandle IS_NOT_JSOBJECT     = findOwnMH("isNotJSObject", boolean.class, Object.class);
     private static final MethodHandle SAME_OBJECT         = findOwnMH("sameObject", boolean.class, Object.class, WeakReference.class);
     //TODO - maybe put this back in ScriptFunction instead of the ClassCastException.class relinkage
@@ -210,45 +210,46 @@ public final class NashornGuards {
         return clazz.isInstance(self);
     }
 
-    @SuppressWarnings("unused")
     /**
      * Combine {@code guard} with a check that the prototypes of the receiver, up to and including {@code owner}
-     * (the whole chain when {@code owner} is null), still have the maps they have now. A map guard alone is not
-     * enough when one compiled script runs in several globals: objects from different globals can share a map
-     * while having different prototypes, so a getter linked against one global's prototype layout would read
-     * another global's prototype at the wrong slot.
+     * (the whole chain when {@code owner} is null), are the objects they are now. A map guard alone is not enough
+     * when one compiled script runs in several globals: objects from different globals can share a map while having
+     * different prototypes, so a getter linked against one global's prototype would read another global's prototype
+     * at the wrong slot. The prototypes are checked by identity, not by map, so that a prototype gaining an
+     * unrelated property does not fail the guard; changes to the property itself are caught by the prototype switch
+     * points, and a prototype getting a new prototype of its own fails the check further up the chain.
      *
      * @param guard the receiver guard, or null
      * @param sobj the receiver at link time
      * @param owner the prototype that owns the property, or null if the property was not found
      * @return the combined guard
      */
-    public static MethodHandle withProtoMapsGuard(final MethodHandle guard, final ScriptObject sobj, final ScriptObject owner) {
+    public static MethodHandle withProtosGuard(final MethodHandle guard, final ScriptObject sobj, final ScriptObject owner) {
         if (guard == null || owner == sobj) {
             return guard;
         }
-        final java.util.List<PropertyMap> maps = new java.util.ArrayList<>();
+        final java.util.List<WeakReference<ScriptObject>> protos = new java.util.ArrayList<>();
         for (ScriptObject proto = sobj.getProto(); proto != null; proto = proto.getProto()) {
-            maps.add(proto.getMap());
+            protos.add(new WeakReference<>(proto));
             if (proto == owner) {
                 break;
             }
         }
-        if (maps.isEmpty()) {
+        if (protos.isEmpty()) {
             return guard;
         }
-        final MethodHandle protoGuard = MH.insertArguments(HAS_PROTO_MAPS, 1, (Object) maps.toArray(new PropertyMap[0]));
+        final MethodHandle protoGuard = MH.insertArguments(HAS_PROTOS, 1, (Object) protos.toArray(new WeakReference<?>[0]));
         return combineGuards(guard, protoGuard.asType(guard.type()));
     }
 
     @SuppressWarnings("unused")
-    private static boolean hasProtoMaps(final Object self, final PropertyMap[] maps) {
+    private static boolean hasProtos(final Object self, final WeakReference<?>[] protos) {
         if (!(self instanceof ScriptObject)) {
             return false;
         }
         ScriptObject proto = ((ScriptObject) self).getProto();
-        for (final PropertyMap map : maps) {
-            if (proto == null || proto.getMap() != map) {
+        for (final WeakReference<?> expected : protos) {
+            if (proto == null || proto != expected.get()) {
                 return false;
             }
             proto = proto.getProto();
@@ -256,6 +257,7 @@ public final class NashornGuards {
         return true;
     }
 
+    @SuppressWarnings("unused")
     private static boolean isMap(final ScriptObject self, final PropertyMap map) {
         return self.getMap() == map;
     }
