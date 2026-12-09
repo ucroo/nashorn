@@ -2212,7 +2212,7 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
         if (find != null && find.isInheritedOrdinaryProperty()) {
             // We should still check if inherited data property is not writable
             if (isExtensible() && !find.getProperty().isWritable()) {
-                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.not.writable", true);
+                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.not.writable", true, find.getOwner());
             }
             // Otherwise, forget the found property unless this is a scope callsite and the owner is a scope object as well.
             if (!NashornCallSiteDescriptor.isScope(desc) || !find.getOwner().isScope()) {
@@ -2226,15 +2226,15 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
                     throw typeError("assign.constant", name); // Overwriting ES6 const should throw also in non-strict mode.
                 }
                 // Existing, non-writable data property
-                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.not.writable", true);
+                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.not.writable", true, find.getOwner());
             }
             if (!find.getProperty().hasNativeSetter()) {
                 // Existing accessor property without setter
-                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.has.no.setter", true);
+                return createEmptySetMethod(desc, explicitInstanceOfCheck, "property.has.no.setter", true, find.getOwner());
             }
         } else {
             if (!isExtensible()) {
-                return createEmptySetMethod(desc, explicitInstanceOfCheck, "object.non.extensible", false);
+                return createEmptySetMethod(desc, explicitInstanceOfCheck, "object.non.extensible", false, null);
             }
         }
 
@@ -2256,7 +2256,8 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
         return GlobalConstants.GLOBAL_ONLY && !isGlobal() ? null : getContext().getGlobalConstants();
     }
 
-    private GuardedInvocation createEmptySetMethod(final CallSiteDescriptor desc, final boolean explicitInstanceOfCheck, final String strictErrorMessage, final boolean canBeFastScope) {
+    // owner: the object whose property made the set a no-op, or null if none did (so the whole chain was searched)
+    private GuardedInvocation createEmptySetMethod(final CallSiteDescriptor desc, final boolean explicitInstanceOfCheck, final String strictErrorMessage, final boolean canBeFastScope, final ScriptObject owner) {
         final String  name = NashornCallSiteDescriptor.getOperand(desc);
         if (NashornCallSiteDescriptor.isStrict(desc)) {
             throw typeError(strictErrorMessage, name, ScriptRuntime.safeToString(this));
@@ -2264,7 +2265,7 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
         assert canBeFastScope || !NashornCallSiteDescriptor.isFastScope(desc);
         return new GuardedInvocation(
                 Lookup.EMPTY_SETTER,
-                NashornGuards.getMapGuard(getMap(), explicitInstanceOfCheck),
+                NashornGuards.withProtosGuard(NashornGuards.getMapGuard(getMap(), explicitInstanceOfCheck), this, owner),
                 getProtoSwitchPoints(name, null),
                 explicitInstanceOfCheck ? null : ClassCastException.class);
     }
