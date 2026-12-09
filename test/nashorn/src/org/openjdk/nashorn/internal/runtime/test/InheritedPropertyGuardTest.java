@@ -134,7 +134,9 @@ public class InheritedPropertyGuardTest {
         final Random random = new Random(seed + run);
         final int depth = 1 + random.nextInt(3);
         final int owner = random.nextInt(depth + 2); // depth + 1: not on the chain at all
-        final StringBuilder setup = new StringBuilder("var L = [];\nL[" + depth + "] = {};\n");
+        // Half the chains end in an object without a prototype, so that a read of a missing x walks to the end.
+        final String last = random.nextBoolean() ? "Object.create(null)" : "{}";
+        final StringBuilder setup = new StringBuilder("var L = [];\nL[" + depth + "] = " + last + ";\n");
         for (int level = depth - 1; level >= 0; level--) {
             setup.append("L[").append(level).append("] = Object.create(L[").append(level + 1).append("]);\n");
         }
@@ -151,7 +153,7 @@ public class InheritedPropertyGuardTest {
 
         for (int step = 0; step < 12; step++) {
             final int level = 1 + random.nextInt(depth);
-            final int kind = random.nextInt(7);
+            final int kind = random.nextInt(8);
             final String change;
             switch (kind) {
             case 0:  change = "L[" + level + "].u" + step + " = " + step + ";"; break;
@@ -160,7 +162,8 @@ public class InheritedPropertyGuardTest {
             case 3:  change = "Object.defineProperty(L[" + level + "], 'x', { get: function() { return 'g" + step + "' }, configurable: true });"; break;
             case 4:  change = "Object.setPrototypeOf(L[" + (level - 1) + "], Object.create(L[" + level + "]));"; break;
             case 5:  change = "Object.setPrototypeOf(L[" + (level - 1) + "], { x: 'fresh" + step + "' });"; break;
-            default: change = "delete L[" + level + "].u" + (step - 1) + ";"; break;
+            case 6:  change = "delete L[" + level + "].u" + (step - 1) + ";"; break;
+            default: change = "Object.setPrototypeOf(L[" + depth + "], { x: 'tail" + step + "' });"; break;
             }
             engine.eval(change, context);
             log.append(change).append('\n');
@@ -173,7 +176,7 @@ public class InheritedPropertyGuardTest {
                     Context.setGlobal(oldGlobal);
                 }
             }
-            if (kind == 4 || kind == 5) {
+            if (kind == 4 || kind == 5 || kind == 7) {
                 // Nashorn 15.7 itself misreads after this: once an object owning x gets a new prototype, deleting x
                 // and defining it again as an accessor no longer invalidates links that read x from it.
                 break;
