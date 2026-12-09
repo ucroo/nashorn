@@ -176,11 +176,6 @@ public class InheritedPropertyGuardTest {
                     Context.setGlobal(oldGlobal);
                 }
             }
-            if (kind == 4 || kind == 5 || kind == 7) {
-                // Nashorn 15.7 itself misreads after this: once an object owning x gets a new prototype, deleting x
-                // and defining it again as an accessor no longer invalidates links that read x from it.
-                break;
-            }
         }
     }
 

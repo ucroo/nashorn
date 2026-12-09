@@ -1199,6 +1199,10 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
      * @param map Initial map.
      */
     public final void setMap(final PropertyMap map) {
+        final PropertyMap oldMap = this.map;
+        if (oldMap != null && map != null) {
+            PropertyMap.switchPointsFollow(oldMap, map);
+        }
         this.map = map;
     }
 
@@ -1210,6 +1214,7 @@ public abstract class ScriptObject implements PropertyAccess, Cloneable {
      */
     protected final boolean compareAndSetMap(final PropertyMap oldMap, final PropertyMap newMap) {
         if (oldMap == this.map) {
+            PropertyMap.switchPointsFollow(oldMap, newMap);
             this.map = newMap;
             return true;
         }
