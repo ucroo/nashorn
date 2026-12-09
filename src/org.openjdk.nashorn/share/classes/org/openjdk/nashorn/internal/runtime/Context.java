@@ -303,8 +303,30 @@ public final class Context {
         private static final class InitFailure extends Exception {
             private static final long serialVersionUID = 1L;
 
+            private InitFailure(final String description, final Throwable cause) {
+                super(description, cause, false, false);
+            }
+
+            /**
+             * Copies {@code t} and its causes, stopping at a cause seen before: a chain made with
+             * {@link Throwable#initCause} can loop back on itself.
+             */
             InitFailure(final Throwable t) {
-                super(t.toString(), t.getCause() == null ? null : new InitFailure(t.getCause()), false, false);
+                this(t.toString(), copyCauses(t));
+            }
+
+            private static InitFailure copyCauses(final Throwable t) {
+                final java.util.List<Throwable> causes = new java.util.ArrayList<>();
+                final java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+                seen.add(t);
+                for (Throwable cause = t.getCause(); cause != null && seen.add(cause); cause = cause.getCause()) {
+                    causes.add(cause);
+                }
+                InitFailure copy = null;
+                for (int i = causes.size() - 1; i >= 0; i--) {
+                    copy = new InitFailure(causes.get(i).toString(), copy);
+                }
+                return copy;
             }
         }
 
@@ -1153,16 +1175,18 @@ public final class Context {
 
     /**
      * Returns the invoker of the current context's call site for a call site of a Java adapter class, linking one
-     * with the linker if the context has none yet. With no current context, the call site is linked but not kept.
+     * with the linker if the context has none yet.
      *
      * @param adapterCallSite the adapter class call site
      * @param linker creates a call site for the adapter call site in the current context and returns its invoker
      * @return the invoker of the current context's call site
+     * @throws IllegalStateException if there is no current context: adapter methods set their global before their
+     *         call sites run, and linking needs a context
      */
     public static MethodHandle getAdapterCallSiteInvoker(final Object adapterCallSite, final Function<Object, MethodHandle> linker) {
         final Context context = getContextTrustedOrNull();
         if (context == null) {
-            return linker.apply(adapterCallSite);
+            throw new IllegalStateException("no current global for a Java adapter call site");
         }
         final MethodHandle invoker = context.adapterCallSiteInvokers.get(adapterCallSite);
         if (invoker != null) {

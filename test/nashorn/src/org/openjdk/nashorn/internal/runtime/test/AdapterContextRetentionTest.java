@@ -26,12 +26,17 @@
 package org.openjdk.nashorn.internal.runtime.test;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertSame;
+import static org.testng.Assert.fail;
 
+import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.script.ScriptEngine;
 import jdk.dynalink.beans.StaticClass;
 import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
@@ -97,6 +102,22 @@ public class AdapterContextRetentionTest {
         final Object[] fromSecond = (Object[]) second.eval(script);
         assertSame(fromFirst[0], fromFirst[1]);
         assertSame(fromFirst[0], fromSecond[0]);
+    }
+
+    /** Adapter methods set their global before their call sites run, so having none is a bug, not a case to link. */
+    @Test
+    public void adapterCallSiteWithoutAContextIsAnError() {
+        assertNull(Context.getGlobal());
+        final AtomicBoolean linked = new AtomicBoolean();
+        try {
+            Context.getAdapterCallSiteInvoker(new Object(), site -> {
+                linked.set(true);
+                return MethodHandles.constant(Object.class, null);
+            });
+            fail("expected an IllegalStateException");
+        } catch (final IllegalStateException expected) {
+            assertFalse(linked.get());
+        }
     }
 
     @DataProvider
