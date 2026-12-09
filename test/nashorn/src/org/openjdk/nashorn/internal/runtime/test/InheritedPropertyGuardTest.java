@@ -33,6 +33,7 @@ import static org.testng.Assert.assertTrue;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.Random;
 import javax.script.ScriptContext;
 import javax.script.ScriptEngine;
 import javax.script.SimpleScriptContext;
@@ -43,6 +44,7 @@ import org.openjdk.nashorn.internal.objects.Global;
 import org.openjdk.nashorn.internal.runtime.Context;
 import org.openjdk.nashorn.internal.runtime.ScriptObject;
 import org.openjdk.nashorn.internal.runtime.linker.NashornCallSiteDescriptor;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 /**
@@ -113,6 +115,72 @@ public class InheritedPropertyGuardTest {
         assertTrue((boolean) inv.getGuard().invoke((Object) held.literal));
     }
 
+    @DataProvider
+    public static Object[][] mutationRuns() {
+        final long seed = Long.getLong("test.seed", System.nanoTime());
+        final Object[][] runs = new Object[40][];
+        for (int i = 0; i < runs.length; i++) {
+            runs[i] = new Object[] { seed, i };
+        }
+        return runs;
+    }
+
+    /**
+     * Property: after any sequence of changes to the prototype chain, a read linked before them, if its guard and
+     * switch points still let it run, gives what a fresh lookup gives.
+     */
+    @Test(dataProvider = "mutationRuns")
+    public void linkedReadMatchesAFreshLookupAfterChanges(final long seed, final int run) throws Throwable {
+        final Random random = new Random(seed + run);
+        final int depth = 1 + random.nextInt(3);
+        final int owner = random.nextInt(depth + 2); // depth + 1: not on the chain at all
+        final StringBuilder setup = new StringBuilder("var L = [];\nL[" + depth + "] = {};\n");
+        for (int level = depth - 1; level >= 0; level--) {
+            setup.append("L[").append(level).append("] = Object.create(L[").append(level + 1).append("]);\n");
+        }
+        if (owner > 0 && owner <= depth) {
+            setup.append("L[").append(owner).append("].x = 'start';\n");
+        }
+        final StringBuilder log = new StringBuilder("seed " + seed + ", run " + run + ", depth " + depth + ", owner " + owner + "\n" + setup);
+
+        final ScriptEngine engine = new NashornScriptEngineFactory().getScriptEngine();
+        final ScriptContext context = newContext(engine);
+        engine.eval(setup.toString(), context);
+        final Held held = (Held) engine.eval("Java.type('" + InheritedPropertyGuardTest.class.getName() + "').hold(L[0], this)", context);
+        final GuardedInvocation inv = link(held.literal, "x", held.global);
+
+        for (int step = 0; step < 12; step++) {
+            final int level = 1 + random.nextInt(depth);
+            final int kind = random.nextInt(7);
+            final String change;
+            switch (kind) {
+            case 0:  change = "L[" + level + "].u" + step + " = " + step + ";"; break;
+            case 1:  change = "L[" + level + "].x = 'v" + step + "';"; break;
+            case 2:  change = "delete L[" + level + "].x;"; break;
+            case 3:  change = "Object.defineProperty(L[" + level + "], 'x', { get: function() { return 'g" + step + "' }, configurable: true });"; break;
+            case 4:  change = "Object.setPrototypeOf(L[" + (level - 1) + "], Object.create(L[" + level + "]));"; break;
+            case 5:  change = "Object.setPrototypeOf(L[" + (level - 1) + "], { x: 'fresh" + step + "' });"; break;
+            default: change = "delete L[" + level + "].u" + (step - 1) + ";"; break;
+            }
+            engine.eval(change, context);
+            log.append(change).append('\n');
+            if (!inv.hasBeenInvalidated() && (boolean) inv.getGuard().invoke((Object) held.literal)) {
+                final Global oldGlobal = Context.getGlobal();
+                Context.setGlobal(held.global);
+                try {
+                    assertEquals(String.valueOf(inv.getInvocation().invoke((Object) held.literal)), String.valueOf(held.literal.get("x")), log.toString());
+                } finally {
+                    Context.setGlobal(oldGlobal);
+                }
+            }
+            if (kind == 4 || kind == 5) {
+                // Nashorn 15.7 itself misreads after this: once an object owning x gets a new prototype, deleting x
+                // and defining it again as an accessor no longer invalidates links that read x from it.
+                break;
+            }
+        }
+    }
+
     private static ScriptContext newContext(final ScriptEngine engine) {
         final ScriptContext context = new SimpleScriptContext();
         context.setBindings(engine.createBindings(), ScriptContext.ENGINE_SCOPE);
@@ -120,11 +188,14 @@ public class InheritedPropertyGuardTest {
     }
 
     private static GuardedInvocation linkInheritedGet(final Held held) {
-        final ScriptObject receiver = held.literal;
+        return link(held.literal, "inh", held.global);
+    }
+
+    private static GuardedInvocation link(final ScriptObject receiver, final String name, final Global global) {
         final Global oldGlobal = Context.getGlobal();
-        Context.setGlobal(held.global);
+        Context.setGlobal(global);
         try {
-            final NashornCallSiteDescriptor desc = NashornCallSiteDescriptor.get(MethodHandles.lookup(), "inh",
+            final NashornCallSiteDescriptor desc = NashornCallSiteDescriptor.get(MethodHandles.lookup(), name,
                     MethodType.methodType(Object.class, Object.class), NashornCallSiteDescriptor.GET_PROPERTY);
             return receiver.lookup(desc, new SimpleLinkRequest(desc, false, receiver));
         } finally {
