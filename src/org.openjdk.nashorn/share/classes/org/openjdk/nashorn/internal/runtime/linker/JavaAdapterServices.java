@@ -29,6 +29,7 @@ import static org.openjdk.nashorn.internal.runtime.ECMAErrors.typeError;
 
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandles.Lookup;
 import java.lang.invoke.MethodType;
@@ -164,15 +165,54 @@ public final class JavaAdapterServices {
     }
 
     /**
-     * Delegate to {@link Bootstrap#bootstrap(Lookup, String, MethodType, int)}.
+     * Bootstraps a call site of an adapter class. Adapter classes are shared by all contexts, while what their call
+     * sites link to (script functions, property maps) belongs to one context. So the returned call site never links
+     * anything itself: on each call it invokes the current context's own call site for it, which
+     * {@link Bootstrap#bootstrap(Lookup, String, MethodType, int)} creates on first use in that context. Adapter
+     * methods set the adapter's global before they get here, so the current context is the adapter's.
+     *
      * @param lookup MethodHandle lookup.
      * @param opDesc Dynalink dynamic operation descriptor.
      * @param type   Method type.
      * @param flags  flags for call type, trace/profile etc.
-     * @return CallSite with MethodHandle to appropriate method or null if not found.
+     * @return a call site that invokes the current context's call site for it.
      */
     public static CallSite bootstrap(final Lookup lookup, final String opDesc, final MethodType type, final int flags) {
-        return Bootstrap.bootstrap(lookup, opDesc, type, flags);
+        final AdapterCallSite site = new AdapterCallSite(lookup, opDesc, type, flags);
+        return new ConstantCallSite(MethodHandles.foldArguments(MethodHandles.exactInvoker(type), GET_CONTEXT_INVOKER.bindTo(site)));
+    }
+
+    private static final MethodHandle GET_CONTEXT_INVOKER;
+    static {
+        try {
+            GET_CONTEXT_INVOKER = MethodHandles.lookup().findStatic(JavaAdapterServices.class, "getContextInvoker",
+                    MethodType.methodType(MethodHandle.class, AdapterCallSite.class));
+        } catch (final ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static MethodHandle getContextInvoker(final AdapterCallSite site) {
+        return Context.getAdapterCallSiteInvoker(site, s -> Bootstrap.bootstrap(site.lookup, site.opDesc, site.type, site.flags).dynamicInvoker());
+    }
+
+    /**
+     * One call site of an adapter class, identifying it in each context's cache of call sites. Compared by identity:
+     * each invokedynamic instruction is bootstrapped once.
+     */
+    private static final class AdapterCallSite {
+        final Lookup lookup;
+        final String opDesc;
+        final MethodType type;
+        final int flags;
+
+        AdapterCallSite(final Lookup lookup, final String opDesc, final MethodType type, final int flags) {
+            this.lookup = lookup;
+            this.opDesc = opDesc;
+            this.type = type;
+            this.flags = flags;
+        }
     }
 
     static void setClassOverrides(final ScriptObject overrides) {

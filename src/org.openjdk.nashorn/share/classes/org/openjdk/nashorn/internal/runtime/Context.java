@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
@@ -266,6 +267,13 @@ public final class Context {
     }
 
     private final WeakValueCache<URL, Class<?>> anonymousHostClasses = new WeakValueCache<>();
+
+    /**
+     * Invokers of this context's own call sites for the call sites of Java adapter classes, by adapter call site.
+     * Adapter classes are shared by all contexts, but what their call sites link to belongs to one context; linking
+     * it here instead of in the shared call site lets it go away with this context.
+     */
+    private final Map<Object, MethodHandle> adapterCallSiteInvokers = new ConcurrentHashMap<>();
 
     private static final class AnonymousContextCodeInstaller extends ContextCodeInstaller {
         private static final MethodHandle DEFINE_ANONYMOUS_CLASS = getDefineAnonymousClass();
@@ -1141,6 +1149,29 @@ public final class Context {
      */
     public Global initGlobal(final Global global) {
         return initGlobal(global, null);
+    }
+
+    /**
+     * Returns the invoker of the current context's call site for a call site of a Java adapter class, linking one
+     * with the linker if the context has none yet. With no current context, the call site is linked but not kept.
+     *
+     * @param adapterCallSite the adapter class call site
+     * @param linker creates a call site for the adapter call site in the current context and returns its invoker
+     * @return the invoker of the current context's call site
+     */
+    public static MethodHandle getAdapterCallSiteInvoker(final Object adapterCallSite, final Function<Object, MethodHandle> linker) {
+        final Context context = getContextTrustedOrNull();
+        if (context == null) {
+            return linker.apply(adapterCallSite);
+        }
+        final MethodHandle invoker = context.adapterCallSiteInvokers.get(adapterCallSite);
+        if (invoker != null) {
+            return invoker;
+        }
+        // Not computeIfAbsent: linking is kept out of the map's lock.
+        final MethodHandle linked = linker.apply(adapterCallSite);
+        final MethodHandle raced = context.adapterCallSiteInvokers.putIfAbsent(adapterCallSite, linked);
+        return raced != null ? raced : linked;
     }
 
     /**
