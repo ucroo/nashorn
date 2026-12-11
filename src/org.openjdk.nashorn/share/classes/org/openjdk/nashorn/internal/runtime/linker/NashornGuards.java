@@ -48,6 +48,7 @@ public final class NashornGuards {
     private static final MethodHandle IS_MAP              = findOwnMH("isMap", boolean.class, ScriptObject.class, PropertyMap.class);
     private static final MethodHandle IS_MAP_SCRIPTOBJECT = findOwnMH("isMap", boolean.class, Object.class, PropertyMap.class);
     private static final MethodHandle IS_SCRIPTOBJECT     = findOwnMH("isScriptObject", boolean.class, Object.class);
+    private static final MethodHandle HAS_PROTOS          = findOwnMH("hasProtos", boolean.class, Object.class, PropertyMap[].class, WeakReference[].class);
     private static final MethodHandle IS_NOT_JSOBJECT     = findOwnMH("isNotJSObject", boolean.class, Object.class);
     private static final MethodHandle SAME_OBJECT         = findOwnMH("sameObject", boolean.class, Object.class, WeakReference.class);
     //TODO - maybe put this back in ScriptFunction instead of the ClassCastException.class relinkage
@@ -207,6 +208,60 @@ public final class NashornGuards {
     @SuppressWarnings("unused")
     private static boolean isScriptObject(final Class<? extends ScriptObject> clazz, final Object self) {
         return clazz.isInstance(self);
+    }
+
+    /**
+     * Combine {@code guard} with a check on the prototypes of the receiver, up to and including {@code owner} (the
+     * whole chain when {@code owner} is null): each must have the map it has now, or be the object it is now. A map
+     * guard on the receiver alone is not enough when one compiled script runs in several globals: objects from
+     * different globals can share a map while having different prototypes, so a link made against one global's
+     * prototype would use another global's prototype at the wrong slot.
+     * <p>
+     * Either condition makes the link safe. The same map means the same layout, so the linked slot is right. The same
+     * object is the one the link was made against: a change to the property itself is caught by the prototype switch
+     * points, and a prototype getting a new prototype of its own fails the check further up the chain. The map is
+     * compared first, as it is the cheap check and holds unless a prototype has changed shape since linking; the
+     * identity check keeps a prototype that gains unrelated properties from failing the guard on every change.
+     *
+     * @param guard the receiver guard, or null
+     * @param sobj the receiver at link time
+     * @param owner the prototype that owns the property, or null if the property was not found
+     * @return the combined guard
+     */
+    public static MethodHandle withProtosGuard(final MethodHandle guard, final ScriptObject sobj, final ScriptObject owner) {
+        if (guard == null || owner == sobj) {
+            return guard;
+        }
+        final java.util.List<PropertyMap> maps = new java.util.ArrayList<>();
+        final java.util.List<WeakReference<ScriptObject>> protos = new java.util.ArrayList<>();
+        for (ScriptObject proto = sobj.getProto(); proto != null; proto = proto.getProto()) {
+            maps.add(proto.getMap());
+            protos.add(new WeakReference<>(proto));
+            if (proto == owner) {
+                break;
+            }
+        }
+        if (protos.isEmpty()) {
+            return guard;
+        }
+        final MethodHandle protoGuard = MH.insertArguments(HAS_PROTOS, 1,
+                maps.toArray(new PropertyMap[0]), protos.toArray(new WeakReference<?>[0]));
+        return combineGuards(guard, protoGuard.asType(guard.type()));
+    }
+
+    @SuppressWarnings("unused")
+    private static boolean hasProtos(final Object self, final PropertyMap[] maps, final WeakReference<?>[] protos) {
+        if (!(self instanceof ScriptObject)) {
+            return false;
+        }
+        ScriptObject proto = ((ScriptObject) self).getProto();
+        for (int i = 0; i < maps.length; i++) {
+            if (proto == null || proto.getMap() != maps[i] && proto != protos[i].get()) {
+                return false;
+            }
+            proto = proto.getProto();
+        }
+        return true;
     }
 
     @SuppressWarnings("unused")

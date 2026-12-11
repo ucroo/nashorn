@@ -41,6 +41,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -256,7 +257,7 @@ public class PropertyMap implements Iterable<Object>, Serializable {
      * @param key the property name
      * @param switchPoint the switchpoint
      */
-    public void addSwitchPoint(final String key, final SwitchPoint switchPoint) {
+    public synchronized void addSwitchPoint(final String key, final SwitchPoint switchPoint) {
         // We need to clone listener instance when adding a new listener since we share
         // the propertySwitchPoints instance with our parent maps that don't need to see the new listener.
         propertySwitchPoints = PropertySwitchPoints.addSwitchPoint(propertySwitchPoints, key, switchPoint);
@@ -271,6 +272,34 @@ public class PropertyMap implements Iterable<Object>, Serializable {
     public void propertyChanged(final Property property) {
         if (propertySwitchPoints != null) {
             propertySwitchPoints.invalidateProperty(property);
+        }
+    }
+
+    /**
+     * Called when an object moves from map {@code from} to map {@code to}. The switchpoints {@code from} tracks
+     * stand for links that read through objects using it, so they must follow the object: a switchpoint for a
+     * property that differs between the two maps is invalidated, and the others are tracked by {@code to} as well.
+     * There is nothing to do when both maps share their switchpoints, the usual case. They differ when {@code to}
+     * was derived from {@code from} (and cached in its history) before a switchpoint was added to {@code from}, or
+     * comes from a prototype history, or a linked setter moves objects to a map fixed when it was linked.
+     *
+     * @param from the map the object leaves
+     * @param to the map the object moves to
+     */
+    static void switchPointsFollow(final PropertyMap from, final PropertyMap to) {
+        final PropertySwitchPoints fromSwitchPoints = from.propertySwitchPoints;
+        if (fromSwitchPoints == null || fromSwitchPoints == to.propertySwitchPoints) {
+            return;
+        }
+        for (final Map.Entry<String, Set<SwitchPoint>> entry : fromSwitchPoints.liveSwitchPoints().entrySet()) {
+            final String key = entry.getKey();
+            if (from.findProperty(key) == to.findProperty(key)) {
+                for (final SwitchPoint switchPoint : entry.getValue()) {
+                    to.addSwitchPoint(key, switchPoint);
+                }
+            } else {
+                SwitchPoint.invalidateAll(entry.getValue().toArray(new SwitchPoint[0]));
+            }
         }
     }
 

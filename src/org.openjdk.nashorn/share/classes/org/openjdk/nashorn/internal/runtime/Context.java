@@ -74,6 +74,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.script.ScriptEngine;
 import jdk.dynalink.DynamicLinker;
+import jdk.dynalink.beans.StaticClass;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -267,6 +268,13 @@ public final class Context {
 
     private final WeakValueCache<URL, Class<?>> anonymousHostClasses = new WeakValueCache<>();
 
+    /**
+     * This context's own instance adapter classes, by the adapter info they were generated from. Their call sites
+     * link to this context's script functions and property maps, so each context gets its own classes, which go
+     * away with it.
+     */
+    private final Map<Object, StaticClass> instanceAdapterClasses = new ConcurrentHashMap<>();
+
     private static final class AnonymousContextCodeInstaller extends ContextCodeInstaller {
         private static final MethodHandle DEFINE_ANONYMOUS_CLASS = getDefineAnonymousClass();
         private static final String ANONYMOUS_HOST_CLASS_NAME = Compiler.SCRIPTS_PACKAGE.replace('/', '.') + ".AnonymousHost";
@@ -283,8 +291,42 @@ public final class Context {
                 f.setAccessible(true);
                 return mh.bindTo(f.get(null));
             } catch (Exception e) {
-                initFailure = e;
+                // Keep the reasons but not the exceptions: their stack traces hold the classes of whatever was
+                // running, typically the script that first needed this installer, and through their class
+                // loader, that script's engine, for as long as this static field lives.
+                initFailure = new InitFailure(e);
                 return null;
+            }
+        }
+
+        /** A failure of this installer's setup, and its causes, without stack traces. */
+        private static final class InitFailure extends Exception {
+            private static final long serialVersionUID = 1L;
+
+            private InitFailure(final String description, final Throwable cause) {
+                super(description, cause, false, false);
+            }
+
+            /**
+             * Copies {@code t} and its causes, stopping at a cause seen before: a chain made with
+             * {@link Throwable#initCause} can loop back on itself.
+             */
+            InitFailure(final Throwable t) {
+                this(t.toString(), copyCauses(t));
+            }
+
+            private static InitFailure copyCauses(final Throwable t) {
+                final java.util.List<Throwable> causes = new java.util.ArrayList<>();
+                final java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+                seen.add(t);
+                for (Throwable cause = t.getCause(); cause != null && seen.add(cause); cause = cause.getCause()) {
+                    causes.add(cause);
+                }
+                InitFailure copy = null;
+                for (int i = causes.size() - 1; i >= 0; i--) {
+                    copy = new InitFailure(causes.get(i).toString(), copy);
+                }
+                return copy;
             }
         }
 
@@ -1129,6 +1171,29 @@ public final class Context {
      */
     public Global initGlobal(final Global global) {
         return initGlobal(global, null);
+    }
+
+    /**
+     * Returns the current context's instance adapter class for an adapter info, generating it if the context has
+     * none yet. With no current context, generates a class that no context owns.
+     *
+     * @param adapterInfo the adapter info
+     * @param generator generates a new adapter class
+     * @return the current context's adapter class
+     */
+    public static StaticClass getInstanceAdapterClass(final Object adapterInfo, final Supplier<StaticClass> generator) {
+        final Context context = getContextTrustedOrNull();
+        if (context == null) {
+            return generator.get();
+        }
+        final StaticClass existing = context.instanceAdapterClasses.get(adapterInfo);
+        if (existing != null) {
+            return existing;
+        }
+        // Not computeIfAbsent: generating a class is kept out of the map's lock.
+        final StaticClass generated = generator.get();
+        final StaticClass raced = context.instanceAdapterClasses.putIfAbsent(adapterInfo, generated);
+        return raced != null ? raced : generated;
     }
 
     /**

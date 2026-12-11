@@ -28,6 +28,8 @@ package org.openjdk.nashorn.internal.runtime;
 import java.lang.invoke.SwitchPoint;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -176,12 +178,15 @@ public class PropertySwitchPoints {
 
     /**
      * Invalidate all switchpoints except those defined in {@code map}. This is called
-     * when the prototype of a script object is changed.
+     * when the prototype of a script object is changed. The switchpoints of the properties
+     * defined in {@code map} are kept: they still have to be invalidated when one of those
+     * properties is changed or deleted.
      *
      * @param map map of properties to exclude from invalidation
      */
     synchronized void invalidateInheritedProperties(final PropertyMap map) {
-        for (final Map.Entry<Object, WeakSwitchPointSet> entry : switchPointMap.entrySet()) {
+        for (final Iterator<Map.Entry<Object, WeakSwitchPointSet>> it = switchPointMap.entrySet().iterator(); it.hasNext(); ) {
+            final Map.Entry<Object, WeakSwitchPointSet> entry = it.next();
             if (map.findProperty(entry.getKey()) != null) {
                 continue;
             }
@@ -190,8 +195,25 @@ public class PropertySwitchPoints {
             }
             final SwitchPoint[] switchPoints = entry.getValue().elements().toArray(EMPTY_SWITCHPOINT_ARRAY);
             SwitchPoint.invalidateAll(switchPoints);
+            it.remove();
         }
-        switchPointMap.clear();
+    }
+
+    /**
+     * Returns a copy of the switchpoints, by property key, that have not been invalidated.
+     *
+     * @return the live switchpoints
+     */
+    synchronized Map<String, Set<SwitchPoint>> liveSwitchPoints() {
+        final Map<String, Set<SwitchPoint>> live = new HashMap<>();
+        for (final Map.Entry<Object, WeakSwitchPointSet> entry : switchPointMap.entrySet()) {
+            for (final SwitchPoint switchPoint : entry.getValue().elements()) {
+                if (switchPoint != null && !switchPoint.hasBeenInvalidated()) {
+                    live.computeIfAbsent((String) entry.getKey(), k -> new HashSet<>()).add(switchPoint);
+                }
+            }
+        }
+        return live;
     }
 
     private static class WeakSwitchPointSet {

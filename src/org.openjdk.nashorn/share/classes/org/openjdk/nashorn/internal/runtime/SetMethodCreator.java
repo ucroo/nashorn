@@ -113,7 +113,11 @@ final class SetMethodCreator {
             // getGuard returns a map guard that casts its argument to ScriptObject, and if that fails, we need to
             // relink on ClassCastException.
             final boolean explicitInstanceOfCheck = NashornGuards.explicitInstanceOfCheck(desc, request);
-            return new GuardedInvocation(methodHandle, NashornGuards.getGuard(sobj, property, desc, explicitInstanceOfCheck),
+            // Like the get path, check the prototypes up to the owner (the whole chain for a new property): objects of
+            // different globals can share a map but not their prototypes, which decide what a set does.
+            final MethodHandle guard = NashornGuards.withProtosGuard(NashornGuards.getGuard(sobj, property, desc, explicitInstanceOfCheck),
+                    sobj, find == null ? null : find.getOwner());
+            return new GuardedInvocation(methodHandle, guard,
                     (SwitchPoint)null, explicitInstanceOfCheck ? null : ClassCastException.class);
         }
     }
