@@ -26,17 +26,13 @@
 package org.openjdk.nashorn.internal.runtime.test;
 
 import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertFalse;
-import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertNotSame;
 import static org.testng.Assert.assertSame;
-import static org.testng.Assert.fail;
 
-import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicBoolean;
 import javax.script.ScriptEngine;
 import jdk.dynalink.beans.StaticClass;
 import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
@@ -47,9 +43,8 @@ import org.testng.annotations.Test;
 
 /**
  * @summary A context whose script functions were called through a Java adapter
- * must not be kept alive by that adapter once its engine is dropped. The adapter
- * class is shared by all contexts, but each context links the adapter's calls in
- * call sites of its own.
+ * must not be kept alive by that adapter once its engine is dropped. Each context
+ * has its own instance adapter classes, which go away with it.
  */
 @SuppressWarnings("javadoc")
 public class AdapterContextRetentionTest {
@@ -80,7 +75,7 @@ public class AdapterContextRetentionTest {
     }
 
     @Test
-    public void contextsAreNotRetainedByAdapterCallSites() throws Exception {
+    public void contextsAreNotRetainedByAdapters() throws Exception {
         final List<WeakReference<?>> refs = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
             refs.add(runEngine(i));
@@ -93,7 +88,7 @@ public class AdapterContextRetentionTest {
     }
 
     @Test
-    public void adapterClassIsSharedAcrossContexts() throws Exception {
+    public void adapterClassIsPerContext() throws Exception {
         final String script = "var T = Java.type('" + TYPE + "'); " +
                 "Java.to([T.adapterClassOf(function(x) { return x }), T.adapterClassOf(function(x) { return x })])";
         final ScriptEngine first = new NashornScriptEngineFactory().getScriptEngine();
@@ -101,23 +96,7 @@ public class AdapterContextRetentionTest {
         final Object[] fromFirst = (Object[]) first.eval(script);
         final Object[] fromSecond = (Object[]) second.eval(script);
         assertSame(fromFirst[0], fromFirst[1]);
-        assertSame(fromFirst[0], fromSecond[0]);
-    }
-
-    /** Adapter methods set their global before their call sites run, so having none is a bug, not a case to link. */
-    @Test
-    public void adapterCallSiteWithoutAContextIsAnError() {
-        assertNull(Context.getGlobal());
-        final AtomicBoolean linked = new AtomicBoolean();
-        try {
-            Context.getAdapterCallSiteInvoker(new Object(), site -> {
-                linked.set(true);
-                return MethodHandles.constant(Object.class, null);
-            });
-            fail("expected an IllegalStateException");
-        } catch (final IllegalStateException expected) {
-            assertFalse(linked.get());
-        }
+        assertNotSame(fromFirst[0], fromSecond[0]);
     }
 
     @DataProvider

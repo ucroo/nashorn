@@ -41,6 +41,7 @@ import jdk.dynalink.CallSiteDescriptor;
 import jdk.dynalink.StandardOperation;
 import jdk.dynalink.beans.StaticClass;
 import jdk.dynalink.linker.support.SimpleLinkRequest;
+import org.openjdk.nashorn.internal.runtime.Context;
 import org.openjdk.nashorn.internal.runtime.ECMAErrors;
 import org.openjdk.nashorn.internal.runtime.ECMAException;
 import org.openjdk.nashorn.internal.runtime.ScriptFunction;
@@ -101,8 +102,9 @@ public final class JavaAdapterFactory {
      *        class with at least one public or protected constructor. If more
      *        than one type is specified, at most one can be a class and the
      *        rest have to be interfaces. The class can be in any position in
-     *        the array. Invoking the method twice with exactly the same types
-     *        in the same order will return the same adapter class, any
+     *        the array. Invoking the method twice in the same context, with no
+     *        class overrides and exactly the same types in the same order, will
+     *        return the same adapter class (each context has its own), any
      *        reordering of types or even addition or removal of redundant types
      *        (i.e., interfaces that other types in the list already
      *        implement/extend, or {@code java.lang.Object} in a list of types
@@ -243,8 +245,7 @@ public final class JavaAdapterFactory {
         private final ClassLoader commonLoader;
         // TODO: soft reference the JavaAdapterClassLoader objects. They can be recreated when needed.
         private final JavaAdapterClassLoader classAdapterGenerator;
-        private JavaAdapterClassLoader instanceAdapterGenerator;
-        private volatile StaticClass instanceAdapter;
+        private final JavaAdapterClassLoader instanceAdapterGenerator;
         final boolean autoConvertibleFromFunction;
 
         AdapterInfo(final Class<?> superClass, final List<Class<?>> interfaces, final ClassAndLoader definingLoader) {
@@ -260,16 +261,13 @@ public final class JavaAdapterFactory {
                 getClassAdapterClass(classOverrides);
         }
 
+        /**
+         * Instance adapter classes are generated once per context, not shared by all contexts: their call sites
+         * link to one context's script functions and property maps, so a shared class would keep every context
+         * that ever called through it alive.
+         */
         private StaticClass getInstanceAdapterClass() {
-            if (instanceAdapter == null) {
-                synchronized (this) {
-                    if (instanceAdapter == null) {
-                        instanceAdapter = instanceAdapterGenerator.generateClass(commonLoader);
-                        instanceAdapterGenerator = null;
-                    }
-                }
-            }
-            return instanceAdapter;
+            return Context.getInstanceAdapterClass(this, () -> instanceAdapterGenerator.generateClass(commonLoader));
         }
 
         private StaticClass getClassAdapterClass(final ScriptObject classOverrides) {

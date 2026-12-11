@@ -68,13 +68,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.script.ScriptEngine;
 import jdk.dynalink.DynamicLinker;
+import jdk.dynalink.beans.StaticClass;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -269,11 +269,11 @@ public final class Context {
     private final WeakValueCache<URL, Class<?>> anonymousHostClasses = new WeakValueCache<>();
 
     /**
-     * Invokers of this context's own call sites for the call sites of Java adapter classes, by adapter call site.
-     * Adapter classes are shared by all contexts, but what their call sites link to belongs to one context; linking
-     * it here instead of in the shared call site lets it go away with this context.
+     * This context's own instance adapter classes, by the adapter info they were generated from. Their call sites
+     * link to this context's script functions and property maps, so each context gets its own classes, which go
+     * away with it.
      */
-    private final Map<Object, MethodHandle> adapterCallSiteInvokers = new ConcurrentHashMap<>();
+    private final Map<Object, StaticClass> instanceAdapterClasses = new ConcurrentHashMap<>();
 
     private static final class AnonymousContextCodeInstaller extends ContextCodeInstaller {
         private static final MethodHandle DEFINE_ANONYMOUS_CLASS = getDefineAnonymousClass();
@@ -1174,28 +1174,26 @@ public final class Context {
     }
 
     /**
-     * Returns the invoker of the current context's call site for a call site of a Java adapter class, linking one
-     * with the linker if the context has none yet.
+     * Returns the current context's instance adapter class for an adapter info, generating it if the context has
+     * none yet. With no current context, generates a class that no context owns.
      *
-     * @param adapterCallSite the adapter class call site
-     * @param linker creates a call site for the adapter call site in the current context and returns its invoker
-     * @return the invoker of the current context's call site
-     * @throws IllegalStateException if there is no current context: adapter methods set their global before their
-     *         call sites run, and linking needs a context
+     * @param adapterInfo the adapter info
+     * @param generator generates a new adapter class
+     * @return the current context's adapter class
      */
-    public static MethodHandle getAdapterCallSiteInvoker(final Object adapterCallSite, final Function<Object, MethodHandle> linker) {
+    public static StaticClass getInstanceAdapterClass(final Object adapterInfo, final Supplier<StaticClass> generator) {
         final Context context = getContextTrustedOrNull();
         if (context == null) {
-            throw new IllegalStateException("no current global for a Java adapter call site");
+            return generator.get();
         }
-        final MethodHandle invoker = context.adapterCallSiteInvokers.get(adapterCallSite);
-        if (invoker != null) {
-            return invoker;
+        final StaticClass existing = context.instanceAdapterClasses.get(adapterInfo);
+        if (existing != null) {
+            return existing;
         }
-        // Not computeIfAbsent: linking is kept out of the map's lock.
-        final MethodHandle linked = linker.apply(adapterCallSite);
-        final MethodHandle raced = context.adapterCallSiteInvokers.putIfAbsent(adapterCallSite, linked);
-        return raced != null ? raced : linked;
+        // Not computeIfAbsent: generating a class is kept out of the map's lock.
+        final StaticClass generated = generator.get();
+        final StaticClass raced = context.instanceAdapterClasses.putIfAbsent(adapterInfo, generated);
+        return raced != null ? raced : generated;
     }
 
     /**
